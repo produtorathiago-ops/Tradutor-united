@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OmniTranslator PRO | Real-Time Camera</title>
+  
+  <script src="https://unpkg.com/tesseract.js@v2.1.0/dist/tesseract.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+
+  <style>
+    :root {
+      --primary: #00f2ff;
+      --secondary: #7000ff;
+      --bg: #0a0a0c;
+      --card: rgba(20, 20, 25, 0.95);
+      --text: #e0e0e0;
+      --accent-cam: #ff0055;
+    }
+
+    body {
+      margin: 0; font-family: 'Segoe UI', sans-serif;
+      background: var(--bg); color: var(--text);
+      display: flex; justify-content: center; align-items: center; min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    #app-container {
+      width: 95%; max-width: 500px; background: var(--card);
+      border: 1px solid rgba(0, 242, 255, 0.2); border-radius: 24px;
+      padding: 20px; box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+    }
+
+    /* VISOR DA CÂMERA EM TEMPO REAL */
+    #camera-container {
+      display: none;
+      width: 100%;
+      background: #000;
+      border-radius: 15px;
+      overflow: hidden;
+      margin-bottom: 15px;
+      position: relative;
+      border: 2px solid var(--primary);
+    }
+    video { width: 100%; height: auto; display: block; }
+    #capture-btn {
+      position: absolute; bottom: 10px; left: 50%;
+      transform: translateX(-50%);
+      background: var(--accent-cam); color: white;
+      border: none; padding: 10px 20px; border-radius: 30px;
+      font-weight: bold; cursor: pointer;
+    }
+
+    .header { text-align: center; margin-bottom: 15px; }
+    .header h1 { font-size: 1.2rem; color: var(--primary); text-transform: uppercase; margin: 0; }
+
+    .quick-actions { display: flex; justify-content: center; margin-bottom: 15px; }
+
+    .cam-button {
+      background: linear-gradient(45deg, var(--accent-cam), #ff5500);
+      border: none; border-radius: 50%; width: 70px; height: 70px;
+      cursor: pointer; box-shadow: 0 0 20px rgba(255, 0, 85, 0.4);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+    }
+
+    .drop-zone {
+      border: 2px dashed rgba(255, 255, 255, 0.1); border-radius: 15px;
+      padding: 15px; text-align: center; cursor: pointer;
+      background: rgba(255, 255, 255, 0.02); margin-bottom: 15px; font-size: 12px;
+    }
+
+    textarea {
+      width: 100%; height: 80px; background: rgba(0, 0, 0, 0.4);
+      border: 1px solid #333; border-radius: 12px; color: #00ffcc;
+      padding: 10px; font-size: 14px; resize: none; margin-bottom: 10px; outline: none;
+    }
+
+    .result-box {
+      background: rgba(255, 255, 255, 0.03); border-left: 4px solid var(--primary);
+      padding: 15px; border-radius: 8px; min-height: 60px; font-size: 15px; color: #fff;
+    }
+
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 15px; }
+    button.action-btn { padding: 12px; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; }
+    .btn-main { background: var(--primary); color: #000; }
+    .btn-clear { background: #222; color: #888; }
+
+    .status-bar { margin-top: 15px; font-size: 10px; color: #666; display: flex; justify-content: space-between; }
+    .loader { display: none; width: 10px; height: 10px; border: 2px solid var(--primary); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; margin-right: 5px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+
+<div id="app-container">
+  <div class="header">
+    <h1>OmniTranslator v3</h1>
+    <small style="opacity: 0.4;">REAL-TIME SCANNER</small>
+  </div>
+
+  <div id="camera-container">
+    <video id="video" autoplay playsinline></video>
+    <button id="capture-btn">TIRAR FOTO</button>
+  </div>
+
+  <div class="quick-actions">
+    <button class="cam-button" id="start-camera">
+      <span>📸</span>
+      <label style="font-size: 9px; font-weight: bold; color: white;">CÂMERA</label>
+    </button>
+  </div>
+
+  <input type="file" id="fileInput" style="display: none;" accept="image/*, .txt, .pdf">
+
+  <div class="drop-zone" id="dropZone">
+    📂 <strong>ARQUIVOS</strong> (PDF, Imagem ou Texto)
+  </div>
+
+  <div class="io-container">
+    <textarea id="rawText" placeholder="Texto detectado..."></textarea>
+    <div class="result-box" id="translatedBox">Tradução...</div>
+  </div>
+
+  <div class="controls">
+    <button class="action-btn btn-main" onclick="startManualTranslate()">Traduzir</button>
+    <button class="action-btn btn-clear" onclick="clearAll()">Limpar</button>
+  </div>
+
+  <canvas id="canvas" style="display:none;"></canvas>
+
+  <div class="status-bar">
+    <span><span class="loader" id="loader"></span><span id="statusMsg">PRONTO</span></span>
+    <span>MODO TEMPO REAL</span>
+  </div>
+</div>
+
+<script>
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const cameraContainer = document.getElementById('camera-container');
+  const startCamBtn = document.getElementById('start-camera');
+  const captureBtn = document.getElementById('capture-btn');
+  const statusMsg = document.getElementById('statusMsg');
+  const loader = document.getElementById('loader');
+  const rawText = document.getElementById('rawText');
+  const translatedBox = document.getElementById('translatedBox');
+
+  // --- LÓGICA DE CÂMERA EM TEMPO REAL ---
+  startCamBtn.onclick = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { facingMode: "environment" }, 
+        audio: false 
+      });
+      video.srcObject = stream;
+      cameraContainer.style.display = "block";
+      updateStatus("CÂMERA ATIVA");
+    } catch (err) {
+      alert("Erro ao acessar câmera: " + err);
+    }
+  };
+
+  captureBtn.onclick = () => {
+    const context = canvas.getContext('2d');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    
+    // Para o stream para economizar bateria
+    const stream = video.srcObject;
+    const tracks = stream.getTracks();
+    tracks.forEach(track => track.stop());
+    cameraContainer.style.display = "none";
+
+    canvas.toBlob(blob => {
+      handleFile(new File([blob], "capture.jpg", { type: "image/jpeg" }));
+    }, 'image/jpeg');
+  };
+
+  // --- RESTO DAS FUNÇÕES MANTIDAS ---
+  document.getElementById('dropZone').onclick = () => document.getElementById('fileInput').click();
+  document.getElementById('fileInput').onchange = (e) => handleFile(e.target.files[0]);
+
+  async function handleFile(file) {
+    if (!file) return;
+    setLoading(true, "PROCESSANDO...");
+    try {
+      if (file.type.includes('image')) {
+        const { data: { text } } = await Tesseract.recognize(file, 'eng+por+spa');
+        finalize(text);
+      } else if (file.type.includes('pdf')) {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument(arrayBuffer).promise;
+        let t = "";
+        for (let i = 1; i <= pdf.numPages; i++) {
+          const page = await pdf.getPage(i);
+          const content = await page.getTextContent();
+          t += content.items.map(s => s.str).join(" ") + " ";
+        }
+        finalize(t);
+      } else {
+        finalize(await file.text());
+      }
+    } catch (e) { updateStatus("ERRO"); setLoading(false); }
+  }
+
+  function finalize(text) {
+    const clean = text.replace(/[^\x20-\x7EáàâãéèêíïóôõöúçñÁÀÂÃÉÈÊÍÏÓÔÕÖÚÇÑ]/g, " ").trim();
+    rawText.value = clean;
+    if (clean) translate(clean);
+    setLoading(false);
+  }
+
+  async function translate(text) {
+    setLoading(true, "TRADUZINDO...");
+    try {
+      const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.substring(0, 1000))}&langpair=auto|pt-BR`);
+      const data = await res.json();
+      translatedBox.innerText = data.responseData.translatedText;
+      updateStatus("SUCESSO");
+    } catch (e) { updateStatus("ERRO"); }
+    setLoading(false);
+  }
+
+  function clearAll() {
+    rawText.value = "";
+    translatedBox.innerText = "Tradução...";
+    updateStatus("PRONTO");
+  }
+
+  function updateStatus(m) { statusMsg.innerText = m; }
+  function setLoading(b, m) { loader.style.display = b ? "inline-block" : "none"; if(m) updateStatus(m); }
+  function startManualTranslate() { if(rawText.value.trim()) translate(rawText.value); }
+</script>
+</body>
+</html>
